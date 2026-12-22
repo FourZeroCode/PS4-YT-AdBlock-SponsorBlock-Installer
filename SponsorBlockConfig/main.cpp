@@ -23,6 +23,9 @@
 #include "../_common/log.h"
 #include "controller.h"
 #include "version.h"
+#include "goldhen_logo.h"
+#include "nexhen_logo.h"
+#include "adlesstube_logo.h"
 
 static char downloadFailureReason[128] = "not attempted";
 
@@ -32,46 +35,15 @@ static char downloadFailureReason[128] = "not attempted";
 #define FRAME_WIDTH 1920
 #define FRAME_HEIGHT 1080
 #define FRAME_DEPTH 4
-#define CATEGORY_COUNT 12
 #define CONFIG_DIRECTORY "/data/youtube"
 #define CONFIG_PATH "/data/youtube/config.json"
 
-#define LATEST_APP_RELEASE_API_URL "https://api.github.com/repos/FourZeroCode/PS4-YT-AdBlock-SponsorBlock-Installer/releases/latest"
+#define LATEST_APP_RELEASE_API_URL "#https://api.github.com/repos/FourZeroCode/PS4-YT-AdBlock-SponsorBlock-Installer/releases/latest"
 #define APP_UPDATE_TEMP_PATH "/data/pkg/AdlessTube-update.pkg.download"
 #define APP_UPDATE_PKG_PATH "/data/pkg/AdlessTube-update.pkg"
 
 std::stringstream debugLogStream;
 int frameID = 0;
-
-struct Category
-{
-    const char *id;
-    const char *label;
-};
-
-static Category categories[CATEGORY_COUNT] = {
-    { "sponsor", "Sponsor" },
-    { "selfpromo", "Unpaid / self-promotion" },
-    { "interaction", "Interaction reminders" },
-    { "intro", "Intro / intermission" },
-    { "outro", "Endcards / credits" },
-    { "preview", "Preview / recap" },
-    { "music_offtopic", "Non-music sections" },
-    { "filler", "Filler / tangents" },
-    { "hook", "Hook / greeting" },
-    { "poi_highlight", "Point of interest / highlight" },
-    { "exclusive_access", "Exclusive access" },
-    { "chapter", "Chapter" }
-};
-
-static bool selected[CATEGORY_COUNT] = { false };
-
-// Skip modes: 0 = ask for confirmation, 1 = auto skip, 2 = auto without notifications.
-static int skipMode = 0;
-static bool adBlockEnabled = true;
-static bool sponsorBlockEnabled = true;
-// Order: skip mode, plugin toggles, then the 12 categories.
-static const int MENU_ITEM_COUNT = CATEGORY_COUNT + 3;
 
 static void drawText(Scene2D *scene, const char *text, FT_Face font,
                      int x, int y, Color background, Color foreground)
@@ -79,6 +51,46 @@ static void drawText(Scene2D *scene, const char *text, FT_Face font,
     char mutableText[256];
     snprintf(mutableText, sizeof(mutableText), "%s", text);
     scene->DrawText(mutableText, font, x, y, background, foreground);
+}
+
+// Draw embedded 280x280 tile logos, pre-composited against the tile background.
+static void drawGoldhenLogo(Scene2D *scene, int x, int y)
+{
+    for (int py = 0; py < 280; ++py)
+    {
+        for (int px = 0; px < 280; ++px)
+        {
+            const int index = (py * 280 + px) * 3;
+            Color pixel = { goldhenLogoRGB[index], goldhenLogoRGB[index + 1], goldhenLogoRGB[index + 2] };
+            scene->DrawPixel(x + px, y + py, pixel);
+        }
+    }
+}
+
+static void drawNexhenLogo(Scene2D *scene, int x, int y)
+{
+    for (int py = 0; py < 280; ++py)
+    {
+        for (int px = 0; px < 280; ++px)
+        {
+            const int index = (py * 280 + px) * 3;
+            Color pixel = { nexhenLogoRGB[index], nexhenLogoRGB[index + 1], nexhenLogoRGB[index + 2] };
+            scene->DrawPixel(x + px, y + py, pixel);
+        }
+    }
+}
+
+static void drawAdlesstubeLogo(Scene2D *scene, int x, int y)
+{
+    for (int py = 0; py < 280; ++py)
+    {
+        for (int px = 0; px < 280; ++px)
+        {
+            const int index = (py * 280 + px) * 3;
+            Color pixel = { adlesstubeLogoRGB[index], adlesstubeLogoRGB[index + 1], adlesstubeLogoRGB[index + 2] };
+            scene->DrawPixel(x + px, y + py, pixel);
+        }
+    }
 }
 
 // Right-align the value so changing digits don't move it.
@@ -160,25 +172,10 @@ static void drawLine(Scene2D *scene, int x0, int y0, int x1, int y1, Color color
 
 static void drawControllerIcon(Scene2D *scene, const char *icon, int x, int y)
 {
-    Color triangleGreen = { 0, 190, 110 };
-    Color squarePink = { 245, 80, 150 };
     Color crossBlue = { 75, 155, 255 };
     Color circleRed = { 235, 65, 65 };
 
-    if (strcmp(icon, "triangle") == 0)
-    {
-        drawLine(scene, x + 14, y, x + 1, y + 25, triangleGreen);
-        drawLine(scene, x + 1, y + 25, x + 27, y + 25, triangleGreen);
-        drawLine(scene, x + 27, y + 25, x + 14, y, triangleGreen);
-    }
-    else if (strcmp(icon, "square") == 0)
-    {
-        drawLine(scene, x + 2, y + 2, x + 26, y + 2, squarePink);
-        drawLine(scene, x + 26, y + 2, x + 26, y + 26, squarePink);
-        drawLine(scene, x + 26, y + 26, x + 2, y + 26, squarePink);
-        drawLine(scene, x + 2, y + 26, x + 2, y + 2, squarePink);
-    }
-    else if (strcmp(icon, "cross") == 0)
+    if (strcmp(icon, "cross") == 0)
     {
         // Make the cross a bit thicker.
         for (int offset = -1; offset <= 1; ++offset)
@@ -240,33 +237,6 @@ static void sendSystemNotification(const char *message)
     sceKernelSendNotificationRequest(0, &notification, sizeof(notification), 0);
 }
 
-static bool jsonGetBoolValue(const std::string &json, const char *key, bool defaultValue)
-{
-    std::string quotedKey = "\"";
-    quotedKey += key;
-    quotedKey += "\"";
-
-    size_t position = json.find(quotedKey);
-    if (position == std::string::npos)
-        return defaultValue;
-
-    position = json.find(':', position + quotedKey.size());
-    if (position == std::string::npos)
-        return defaultValue;
-    ++position;
-
-    while (position < json.size() &&
-           (json[position] == ' ' || json[position] == '\n' ||
-            json[position] == '\r' || json[position] == '\t'))
-        ++position;
-
-    if (json.compare(position, 4, "true") == 0)
-        return true;
-    if (json.compare(position, 5, "false") == 0)
-        return false;
-    return defaultValue;
-}
-
 static bool writeAll(int fd, const char *data, size_t length)
 {
     size_t written = 0;
@@ -287,129 +257,7 @@ static bool writeAll(int fd, const char *data, size_t length)
 }
 
 
-static bool loadConfig(char *errorText, size_t errorTextSize)
-{
-    // If config.json is missing, leave all categories unselected and default to skipMode "confirm".
-    int fd = open(CONFIG_PATH, O_RDONLY);
-    if (fd < 0)
-    {
-        if (errno == ENOENT)
-        {
-            skipMode = 0;
-            adBlockEnabled = true;
-            sponsorBlockEnabled = true;
-            errorText[0] = '\0';
-            return true;
-        }
-        snprintf(errorText, errorTextSize, "config open failed (errno %d)", errno);
-        return false;
-    }
-
-    std::string contents;
-    char buffer[1024];
-    for (;;)
-    {
-        ssize_t bytesRead = read(fd, buffer, sizeof(buffer));
-        if (bytesRead == 0)
-            break;
-        if (bytesRead < 0)
-        {
-            if (errno == EINTR)
-                continue;
-            int savedErrno = errno;
-            close(fd);
-            snprintf(errorText, errorTextSize, "config read failed (errno %d)", savedErrno);
-            return false;
-        }
-        contents.append(buffer, (size_t)bytesRead);
-        // Guard against an oversized config file.
-        if (contents.size() > 65536)
-        {
-            close(fd);
-            snprintf(errorText, errorTextSize, "config file is unexpectedly large");
-            return false;
-        }
-    }
-    if (close(fd) != 0)
-    {
-        snprintf(errorText, errorTextSize, "config close failed (errno %d)", errno);
-        return false;
-    }
-
-    // Find the category IDs in the JSON.
-    // This avoids depending on an additional JSON library.
-    size_t categoriesKey = contents.find("\"categories\"");
-    if (categoriesKey == std::string::npos)
-    {
-        snprintf(errorText, errorTextSize, "config has no categories array");
-        return false;
-    }
-    size_t arrayStart = contents.find('[', categoriesKey);
-    size_t arrayEnd = (arrayStart == std::string::npos) ? std::string::npos
-                                                        : contents.find(']', arrayStart + 1);
-    if (arrayStart == std::string::npos || arrayEnd == std::string::npos)
-    {
-        snprintf(errorText, errorTextSize, "config categories array is invalid");
-        return false;
-    }
-
-    for (int i = 0; i < CATEGORY_COUNT; ++i)
-        selected[i] = false;
-
-    size_t pos = arrayStart + 1;
-    while (pos < arrayEnd)
-    {
-        size_t quoteStart = contents.find('"', pos);
-        if (quoteStart == std::string::npos || quoteStart >= arrayEnd)
-            break;
-        size_t quoteEnd = contents.find('"', quoteStart + 1);
-        if (quoteEnd == std::string::npos || quoteEnd > arrayEnd)
-        {
-            snprintf(errorText, errorTextSize, "config contains an invalid category entry");
-            return false;
-        }
-
-        std::string id = contents.substr(quoteStart + 1, quoteEnd - quoteStart - 1);
-        for (int i = 0; i < CATEGORY_COUNT; ++i)
-        {
-            if (id == categories[i].id)
-                selected[i] = true;
-        }
-        pos = quoteEnd + 1;
-    }
-
-    // Optional setting for compatibility with configs created before skipMode existed.
-    // Missing or unrecognized values safely default to "confirm".
-    skipMode = 0;
-    size_t skipModeKey = contents.find("\"skipMode\"");
-    if (skipModeKey != std::string::npos)
-    {
-        size_t colon = contents.find(':', skipModeKey + 10);
-        size_t valueStart = (colon == std::string::npos) ? std::string::npos
-                                                         : contents.find('\"', colon + 1);
-        size_t valueEnd = (valueStart == std::string::npos) ? std::string::npos
-                                                            : contents.find('\"', valueStart + 1);
-        if (valueStart != std::string::npos && valueEnd != std::string::npos)
-        {
-            std::string mode = contents.substr(valueStart + 1, valueEnd - valueStart - 1);
-            if (mode == "auto")
-                skipMode = 1;
-            else if (mode == "silent")
-                skipMode = 2;
-            else
-                skipMode = 0;
-        }
-    }
-
-    // Enable new settings when their keys are missing.
-    adBlockEnabled = jsonGetBoolValue(contents, "adBlockEnabled", true);
-    sponsorBlockEnabled = jsonGetBoolValue(contents, "sponsorBlockEnabled", true);
-
-    errorText[0] = '\0';
-    return true;
-}
-
-static bool saveConfig(char *errorText, size_t errorTextSize, int *savedCount)
+static bool saveConfig(char *errorText, size_t errorTextSize)
 {
     if (mkdir(CONFIG_DIRECTORY, 0777) != 0 && errno != EEXIST)
     {
@@ -417,50 +265,31 @@ static bool saveConfig(char *errorText, size_t errorTextSize, int *savedCount)
         return false;
     }
 
-    char json[1024];
-    size_t used = 0;
-    int count = 0;
-    for (int i = 0; i < CATEGORY_COUNT; ++i)
-        if (selected[i]) ++count;
-
-    int n = snprintf(json, sizeof(json), "{\n  \"categories\": [\n");
-    if (n < 0 || (size_t)n >= sizeof(json))
-    {
-        snprintf(errorText, errorTextSize, "JSON buffer error");
-        return false;
-    }
-    used = (size_t)n;
-
-    int emitted = 0;
-    for (int i = 0; i < CATEGORY_COUNT; ++i)
-    {
-        if (!selected[i])
-            continue;
-        ++emitted;
-        n = snprintf(json + used, sizeof(json) - used,
-                     "    \"%s\"%s\n", categories[i].id,
-                     emitted < count ? "," : "");
-        if (n < 0 || (size_t)n >= sizeof(json) - used)
-        {
-            snprintf(errorText, errorTextSize, "JSON buffer too small");
-            return false;
-        }
-        used += (size_t)n;
-    }
-
-    n = snprintf(json + used, sizeof(json) - used,
-                 "  ],\n  \"skipMode\": \"%s\",\n"
-                 "  \"adBlockEnabled\": %s,\n"
-                 "  \"sponsorBlockEnabled\": %s\n}\n",
-                 skipMode == 1 ? "auto" : (skipMode == 2 ? "silent" : "confirm"),
-                 adBlockEnabled ? "true" : "false",
-                 sponsorBlockEnabled ? "true" : "false");
-    if (n < 0 || (size_t)n >= sizeof(json) - used)
-    {
-        snprintf(errorText, errorTextSize, "JSON buffer too small");
-        return false;
-    }
-    used += (size_t)n;
+    // Install AdlessTube json configuration.
+    static const char json[] =
+        "{\n"
+        "  \"categories\": [\n"
+        "    \"sponsor\",\n"
+        "    \"intro\",\n"
+        "    \"outro\",\n"
+        "    \"selfpromo\",\n"
+        "    \"interaction\",\n"
+        "    \"music_offtopic\",\n"
+        "    \"preview\",\n"
+        "    \"filler\",\n"
+        "    \"hook\"\n"
+        "  ],\n"
+        "  \"skipMode\": \"confirm\",\n"
+        "  \"skipButtonStyle\": \"style3\",\n"
+        "  \"minSegmentDuration\": 0.000000,\n"
+        "  \"checkUpdatesOnStartup\": true,\n"
+        "  \"adBlockEnabled\": true,\n"
+        "  \"sponsorBlockEnabled\": true,\n"
+        "  \"volumeControlEnabled\": true,\n"
+        "  \"endCardsEnabled\": false,\n"
+        "  \"upNextEnabled\": false,\n"
+        "  \"hideVolumeButton\": false\n"
+        "}\n";
 
     int fd = open(CONFIG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd < 0)
@@ -469,7 +298,7 @@ static bool saveConfig(char *errorText, size_t errorTextSize, int *savedCount)
         return false;
     }
 
-    bool ok = writeAll(fd, json, used);
+    bool ok = writeAll(fd, json, sizeof(json) - 1);
     int savedErrno = errno;
     if (close(fd) != 0 && ok)
     {
@@ -482,7 +311,6 @@ static bool saveConfig(char *errorText, size_t errorTextSize, int *savedCount)
         return false;
     }
 
-    *savedCount = count;
     errorText[0] = '\0';
     return true;
 }
@@ -519,7 +347,7 @@ static bool ensureDialogServices(char *errorText, size_t errorTextSize)
     return true;
 }
 
-static int askInstallPrx(char *errorText, size_t errorTextSize)
+static int askInstallPrx(const char *targetPrxPath, char *errorText, size_t errorTextSize)
 {
     int rc;
     if (!ensureDialogServices(errorText, errorTextSize))
@@ -547,7 +375,7 @@ static int askInstallPrx(char *errorText, size_t errorTextSize)
     param.mode = ORBIS_MSG_DIALOG_MODE_USER_MSG;
 
     struct stat existingPrxInfo;
-    bool existingPrx = stat("/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx", &existingPrxInfo) == 0 &&
+    bool existingPrx = stat(targetPrxPath, &existingPrxInfo) == 0 &&
                        S_ISREG(existingPrxInfo.st_mode);
     userMsgParam.msg = existingPrx
         ? "AdlessTube already exists. Do you want to update it?"
@@ -735,13 +563,14 @@ static int showSuccessDialog(bool wasUpdate, bool usedBundledFallback, bool used
     return result.buttonId == ORBIS_MSG_DIALOG_BUTTON_ID_INVALID ? 0 : 1;
 }
 
-static bool ensurePluginsIniEntry(char *errorText, size_t errorTextSize, bool *wasAdded)
+static bool ensurePluginsIniEntry(const char *iniPath, const char *pluginPath, char *errorText, size_t errorTextSize, bool *wasAdded)
 {
-    const char *iniPath = "/data/GoldHEN/plugins.ini";
-    const char *tempPath = "/data/GoldHEN/plugins.ini.adlesstube.tmp";
+    // Keep the temporary file in our own writable cache directory, not beside
+    // the plugin manager INI (nexHEN may intentionally have restrictive permissions).
+    const std::string tempPath = "/data/ytadsponsorblock/plugins-ini.tmp";
     const std::string sectionLine = "[CUSA01015]";
     const std::string legacySectionLine = "[CUSA01015]\\";
-    const std::string pluginLine = "/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx";
+    const std::string pluginLine = pluginPath;
     if (wasAdded)
         *wasAdded = false;
 
@@ -822,6 +651,27 @@ static bool ensurePluginsIniEntry(char *errorText, size_t errorTextSize, bool *w
     bool inKeptTargetSection = false;
     bool pluginWritten = false;
     bool changed = false;
+    // Add the PRX directly after the last entry in its section. Remove
+    // trailing blank separator lines so we do not create an empty row
+    // immediately before our newly inserted entry.
+    const auto trimTrailingBlankLines = [&updated]() {
+        while (updated.size() >= 2)
+        {
+            size_t size = updated.size();
+            if (updated[size - 1] == '\n' && updated[size - 2] == '\n')
+                updated.pop_back();
+            else if (size >= 4 && updated.compare(size - 4, 4, "\r\n\r\n") == 0)
+                updated.erase(size - 2);
+            else
+                break;
+        }
+    };
+    const auto appendPluginEntry = [&updated, &pluginLine, &trimTrailingBlankLines]() {
+        trimTrailingBlankLines();
+        if (!updated.empty() && updated[updated.size() - 1] != '\n')
+            updated += "\n";
+        updated += pluginLine + "\n";
+    };
     position = 0;
     while (position < contents.size())
     {
@@ -857,13 +707,34 @@ static bool ensurePluginsIniEntry(char *errorText, size_t errorTextSize, bool *w
             }
             else
             {
-                if (inKeptTargetSection && !pluginAlreadyPresent && !pluginWritten)
+                if (inKeptTargetSection)
                 {
-                    if (!updated.empty() && updated[updated.size() - 1] != '\n')
-                        updated += "\n";
-                    updated += pluginLine + "\n";
-                    pluginWritten = true;
-                    changed = true;
+                    if (!pluginAlreadyPresent && !pluginWritten)
+                    {
+                        appendPluginEntry();
+                        pluginWritten = true;
+                        changed = true;
+                    }
+
+                    // Keep exactly one blank separator between the end of
+                    // the CUSA01015 section and the next section header.
+                    // The PRX itself remains directly below its section header.
+                    if (!updated.empty())
+                    {
+                        bool hasBlankSeparator =
+                            (updated.size() >= 2 && updated.compare(updated.size() - 2, 2, "\n\n") == 0) ||
+                            (updated.size() >= 4 && updated.compare(updated.size() - 4, 4, "\r\n\r\n") == 0);
+                        if (!hasBlankSeparator)
+                        {
+                            if (updated[updated.size() - 1] != '\n')
+                                updated += "\n";
+                            if (updated.size() >= 2 && updated.compare(updated.size() - 2, 2, "\r\n") == 0)
+                                updated += "\r\n";
+                            else
+                                updated += "\n";
+                            changed = true;
+                        }
+                    }
                 }
                 updated.append(line);
                 inKeptTargetSection = false;
@@ -873,6 +744,12 @@ static bool ensurePluginsIniEntry(char *errorText, size_t errorTextSize, bool *w
         {
             if (!pluginWritten)
             {
+                // Also clean up a blank line left immediately before an
+                // existing AdlessTube entry from an earlier installation.
+                size_t sizeBeforeTrim = updated.size();
+                trimTrailingBlankLines();
+                if (updated.size() != sizeBeforeTrim)
+                    changed = true;
                 updated.append(line);
                 pluginWritten = true;
             }
@@ -893,9 +770,7 @@ static bool ensurePluginsIniEntry(char *errorText, size_t errorTextSize, bool *w
     {
         if (!pluginAlreadyPresent && !pluginWritten)
         {
-            if (!updated.empty() && updated[updated.size() - 1] != '\n')
-                updated += "\n";
-            updated += pluginLine + "\n";
+            appendPluginEntry();
             changed = true;
         }
     }
@@ -914,7 +789,7 @@ static bool ensurePluginsIniEntry(char *errorText, size_t errorTextSize, bool *w
         return true;
     }
 
-    int tempFd = open(tempPath, O_WRONLY | O_CREAT | O_TRUNC,
+    int tempFd = open(tempPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC,
                       fileExists ? (originalInfo.st_mode & 0777) : 0666);
     if (tempFd < 0)
     {
@@ -940,17 +815,57 @@ static bool ensurePluginsIniEntry(char *errorText, size_t errorTextSize, bool *w
     }
     if (!ok)
     {
-        unlink(tempPath);
+        unlink(tempPath.c_str());
         snprintf(errorText, errorTextSize, "plugins.ini rewrite failed (errno %d)", savedErrno);
         return false;
     }
 
-    if (rename(tempPath, iniPath) != 0)
+    if (rename(tempPath.c_str(), iniPath) != 0)
     {
         int renameErrno = errno;
-        unlink(tempPath);
-        snprintf(errorText, errorTextSize, "plugins.ini replace failed (errno %d)", renameErrno);
-        return false;
+        unlink(tempPath.c_str());
+
+        // The plugin-manager directory may be non-writable even when the
+        // existing INI file itself is writable. In that case, preserve the
+        // file and append only our own entry instead of replacing it.
+        if (renameErrno != EACCES && renameErrno != EPERM)
+        {
+            snprintf(errorText, errorTextSize, "plugins.ini replace failed (errno %d)", renameErrno);
+            return false;
+        }
+
+        int appendFd = open(iniPath, O_WRONLY | O_APPEND);
+        if (appendFd < 0)
+        {
+            snprintf(errorText, errorTextSize,
+                     "plugins.ini replace denied and append open failed (errno %d)", errno);
+            return false;
+        }
+
+        std::string addition;
+        if (!contents.empty() && contents[contents.size() - 1] != '\n')
+            addition += "\n";
+        if (!contents.empty())
+            addition += "\n";
+        addition += sectionLine + "\n" + pluginLine + "\n";
+
+        bool appendOk = writeAll(appendFd, addition.c_str(), addition.size());
+        int appendErrno = errno;
+        if (appendOk && fsync(appendFd) != 0)
+        {
+            appendOk = false;
+            appendErrno = errno;
+        }
+        if (close(appendFd) != 0 && appendOk)
+        {
+            appendOk = false;
+            appendErrno = errno;
+        }
+        if (!appendOk)
+        {
+            snprintf(errorText, errorTextSize, "plugins.ini append fallback failed (errno %d)", appendErrno);
+            return false;
+        }
     }
 
     // Verify that the PRX path is present under a CUSA01015 section.
@@ -1014,10 +929,11 @@ static bool ensurePluginsIniEntry(char *errorText, size_t errorTextSize, bool *w
     return true;
 }
 
-static bool removePluginsIniEntry(const char *pluginPath, char *errorText, size_t errorTextSize)
+static bool removePluginsIniEntry(const char *iniPath, const char *pluginPath, char *errorText, size_t errorTextSize)
 {
-    const char *iniPath = "/data/GoldHEN/plugins.ini";
-    const char *tempPath = "/data/GoldHEN/plugins.ini.sponsorblock.tmp";
+    // Keep the temporary rewrite in our own cache directory. The plugin
+    // manager directory may not be writable by this application.
+    const std::string tempPath = "/data/ytadsponsorblock/plugins-ini-remove.tmp";
     const std::string targetSection = "[CUSA01015]";
     const std::string targetPlugin = pluginPath;
 
@@ -1172,7 +1088,7 @@ static bool removePluginsIniEntry(const char *pluginPath, char *errorText, size_
         return true;
     }
 
-    int tempFd = open(tempPath, O_WRONLY | O_CREAT | O_TRUNC, originalInfo.st_mode & 0777);
+    int tempFd = open(tempPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, originalInfo.st_mode & 0777);
     if (tempFd < 0)
     {
         snprintf(errorText, errorTextSize, "plugins.ini temp open failed (errno %d)", errno);
@@ -1194,15 +1110,48 @@ static bool removePluginsIniEntry(const char *pluginPath, char *errorText, size_
     }
     if (!ok)
     {
-        unlink(tempPath);
+        unlink(tempPath.c_str());
         snprintf(errorText, errorTextSize, "plugins.ini rewrite failed (errno %d)", savedErrno);
         return false;
     }
 
-    if (rename(tempPath, iniPath) != 0)
+    if (rename(tempPath.c_str(), iniPath) != 0)
     {
         int renameErrno = errno;
-        unlink(tempPath);
+        unlink(tempPath.c_str());
+
+        // If the manager directory blocks rename, try rewriting the existing
+        // INI in place. This preserves its other contents while avoiding a
+        // directory permission change.
+        if (renameErrno == EACCES || renameErrno == EPERM)
+        {
+            int rewriteFd = open(iniPath, O_WRONLY | O_TRUNC);
+            if (rewriteFd >= 0)
+            {
+                bool rewriteOk = writeAll(rewriteFd, filtered.c_str(), filtered.size());
+                int rewriteErrno = errno;
+                if (rewriteOk && fsync(rewriteFd) != 0)
+                {
+                    rewriteOk = false;
+                    rewriteErrno = errno;
+                }
+                if (close(rewriteFd) != 0 && rewriteOk)
+                {
+                    rewriteOk = false;
+                    rewriteErrno = errno;
+                }
+                if (rewriteOk)
+                {
+                    errorText[0] = '\0';
+                    return true;
+                }
+                snprintf(errorText, errorTextSize, "plugins.ini in-place rewrite failed (errno %d)", rewriteErrno);
+                return false;
+            }
+            snprintf(errorText, errorTextSize, "plugins.ini replace and in-place rewrite failed (errno %d)", errno);
+            return false;
+        }
+
         snprintf(errorText, errorTextSize, "plugins.ini replace failed (errno %d)", renameErrno);
         return false;
     }
@@ -1300,32 +1249,78 @@ static bool removeDirectoryTree(const char *path, char *errorText, size_t errorT
 
 static bool uninstallManagedFiles(char *errorText, size_t errorTextSize)
 {
-    char oldIniError[160] = "";
-    char newIniError[160] = "";
-    char oldPrxError[160] = "";
-    char newPrxError[160] = "";
-    char configError[160] = "";
-    char cacheError[160] = "";
+    char firstError[192] = "";
+    char currentError[192] = "";
+    bool allOk = true;
 
-    bool oldIniOk = removePluginsIniEntry("/data/GoldHEN/plugins/yt_adblock.prx",
-                                          oldIniError, sizeof(oldIniError));
-    bool newIniOk = removePluginsIniEntry("/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx",
-                                          newIniError, sizeof(newIniError));
-    bool oldPrxOk = removeIfPresent("/data/GoldHEN/plugins/yt_adblock.prx",
-                                    oldPrxError, sizeof(oldPrxError));
-    bool newPrxOk = removeIfPresent("/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx",
-                                    newPrxError, sizeof(newPrxError));
-    bool configOk = removeIfPresent(CONFIG_PATH, configError, sizeof(configError));
-    bool cacheOk = removeDirectoryTree("/data/ytadsponsorblock", cacheError, sizeof(cacheError));
-
-    if (!oldIniOk || !newIniOk || !oldPrxOk || !newPrxOk || !configOk || !cacheOk)
+    if (mkdir("/data/ytadsponsorblock", 0777) != 0 && errno != EEXIST)
     {
-        const char *first = !oldIniOk ? oldIniError :
-                            (!newIniOk ? newIniError :
-                            (!oldPrxOk ? oldPrxError :
-                            (!newPrxOk ? newPrxError :
-                            (!configOk ? configError : cacheError))));
-        snprintf(errorText, errorTextSize, "%s", first);
+        snprintf(errorText, errorTextSize, "Could not prepare uninstall temp directory (errno %d)", errno);
+        return false;
+    }
+
+    // Remove both legacy and current AdlessTube entries.
+    struct IniRemoval
+    {
+        const char *iniPath;
+        const char *pluginPath;
+    } iniRemovals[] = {
+        { "/data/GoldHEN/plugins.ini", "/data/GoldHEN/plugins/yt_adblock.prx" },
+        { "/data/GoldHEN/plugins.ini", "/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx" },
+        { "/data/nexHEN/plugins.ini", "/data/nexHEN/plugins/yt_adblock.prx" },
+        { "/data/nexHEN/plugins.ini", "/data/nexHEN/plugins/ps4_yt_adsponsorblock.prx?autoload" },
+        { "/data/nexHEN/plugins.ini", "/data/nexHEN/plugins/ps4_yt_adsponsorblock.prx" }
+    };
+
+    for (size_t i = 0; i < sizeof(iniRemovals) / sizeof(iniRemovals[0]); ++i)
+    {
+        currentError[0] = '\0';
+        if (!removePluginsIniEntry(iniRemovals[i].iniPath, iniRemovals[i].pluginPath,
+                                   currentError, sizeof(currentError)))
+        {
+            if (allOk)
+                snprintf(firstError, sizeof(firstError), "%s", currentError);
+            allOk = false;
+        }
+    }
+
+    // Delete the managed PRX files from both locations, plus the old name.
+    const char *prxPaths[] = {
+        "/data/GoldHEN/plugins/yt_adblock.prx",
+        "/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx",
+        "/data/nexHEN/plugins/yt_adblock.prx",
+        "/data/nexHEN/plugins/ps4_yt_adsponsorblock.prx"
+    };
+    for (size_t i = 0; i < sizeof(prxPaths) / sizeof(prxPaths[0]); ++i)
+    {
+        currentError[0] = '\0';
+        if (!removeIfPresent(prxPaths[i], currentError, sizeof(currentError)))
+        {
+            if (allOk)
+                snprintf(firstError, sizeof(firstError), "%s", currentError);
+            allOk = false;
+        }
+    }
+
+    // Remove the entire YouTube configuration directory, including config.json
+    // and any other files or subdirectories created there.
+    currentError[0] = '\0';
+    if (!removeDirectoryTree("/data/youtube", currentError, sizeof(currentError)))
+    {
+        if (allOk) snprintf(firstError, sizeof(firstError), "%s", currentError);
+        allOk = false;
+    }
+
+    currentError[0] = '\0';
+    if (!removeDirectoryTree("/data/ytadsponsorblock", currentError, sizeof(currentError)))
+    {
+        if (allOk) snprintf(firstError, sizeof(firstError), "%s", currentError);
+        allOk = false;
+    }
+
+    if (!allOk)
+    {
+        snprintf(errorText, errorTextSize, "%s", firstError);
         return false;
     }
 
@@ -2583,10 +2578,16 @@ static int showAppUpdateFailedDialog(const char *reason, char *errorText, size_t
     return 0;
 }
 
-static bool installPrx(char *errorText, size_t errorTextSize, bool *iniEntryAdded, bool *usedBundledFallback, bool *usedCachedFallback)
+static bool installPrx(bool useNx, char *errorText, size_t errorTextSize, bool *iniEntryAdded, bool *usedBundledFallback, bool *usedCachedFallback)
 {
     const char *bundledSourcePath = "/app0/assets/misc/ps4_yt_adsponsorblock.prx";
-    const char *destinationPath = "/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx";
+    const char *basePath = useNx ? "/data/nexHEN" : "/data/GoldHEN";
+    const std::string pluginsPath = std::string(basePath) + "/plugins";
+    const std::string iniPath = std::string(basePath) + "/plugins.ini";
+    const std::string destination = pluginsPath + "/ps4_yt_adsponsorblock.prx";
+    const std::string destinationTemp = destination + ".tmp";
+    const std::string oldAdblock = pluginsPath + "/yt_adblock.prx";
+    const char *destinationPath = destination.c_str();
     char selectedCachePath[512] = "";
     const char *sourcePath = bundledSourcePath;
     bool usedCache = false;
@@ -2595,32 +2596,33 @@ static bool installPrx(char *errorText, size_t errorTextSize, bool *iniEntryAdde
     if (usedBundledFallback) *usedBundledFallback = false;
     if (usedCachedFallback) *usedCachedFallback = false;
 
-    if (mkdir("/data/GoldHEN", 0777) != 0 && errno != EEXIST)
+    if (mkdir(basePath, 0777) != 0 && errno != EEXIST)
     {
-        snprintf(errorText, errorTextSize, "mkdir GoldHEN failed (errno %d)", errno);
+        snprintf(errorText, errorTextSize, "mkdir plugin root failed (errno %d)", errno);
         return false;
     }
-    if (mkdir("/data/GoldHEN/plugins", 0777) != 0 && errno != EEXIST)
+    if (mkdir(pluginsPath.c_str(), 0777) != 0 && errno != EEXIST)
     {
         snprintf(errorText, errorTextSize, "mkdir plugins failed (errno %d)", errno);
         return false;
     }
 
-    // Remove the old AdBlock PRX and its GoldHEN entry before
-    // installing SponsorBlock. Leave other plugin files untouched.
-    if (!removePluginsIniEntry("/data/GoldHEN/plugins/yt_adblock.prx",
-                               errorText, errorTextSize))
-        return false;
-    if (!removeIfPresent("/data/GoldHEN/plugins/yt_adblock.prx",
-                         errorText, errorTextSize))
-        return false;
-
-    // Create the PRX cache directory.
+    // Create our writable cache directory before any plugins.ini rewrite.
+    // Both INI helpers use this directory for their temporary files.
     if (mkdir(PRX_CACHE_DIRECTORY, 0777) != 0 && errno != EEXIST)
     {
         snprintf(errorText, errorTextSize, "PRX cache directory creation failed (errno %d)", errno);
         return false;
     }
+
+    // Remove the old AdBlock PRX and its entry for the selected plugin manager.
+    // Leave other plugin files untouched.
+    if (!removePluginsIniEntry(iniPath.c_str(), oldAdblock.c_str(),
+                               errorText, errorTextSize))
+        return false;
+    if (!removeIfPresent(oldAdblock.c_str(),
+                         errorText, errorTextSize))
+        return false;
 
     // Get the latest stable PRX tag from GitHub. If the request fails,
     // use the newest valid cache, then the bundled PRX.
@@ -2740,7 +2742,7 @@ static bool installPrx(char *errorText, size_t errorTextSize, bool *iniEntryAdde
 
     // Copy to a temp file beside the destination, then rename it
     // into place so a partial copy never replaces the live PRX.
-    const char *destinationTempPath = "/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx.tmp";
+    const char *destinationTempPath = destinationTemp.c_str();
     unlink(destinationTempPath);
     int destinationFd = open(destinationTempPath, O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (destinationFd < 0)
@@ -2863,8 +2865,11 @@ static bool installPrx(char *errorText, size_t errorTextSize, bool *iniEntryAdde
         return false;
     }
 
-    // Register the plugin only after the PRX copy succeeds.
-    if (!ensurePluginsIniEntry(errorText, errorTextSize, iniEntryAdded))
+    // Register the plugin only after the PRX copy succeeds. nexHEN uses the
+    // ?autoload suffix so nexHEN loads the plugin automatically. The PRX
+    // filename on disk remains unchanged.
+    const std::string iniPluginEntry = useNx ? destination + "?autoload" : destination;
+    if (!ensurePluginsIniEntry(iniPath.c_str(), iniPluginEntry.c_str(), errorText, errorTextSize, iniEntryAdded))
         return false;
 
     errorText[0] = '\0';
@@ -2896,6 +2901,7 @@ int main(void)
     setvbuf(stdout, NULL, _IONBF, 0);
 
     Color black = { 0, 0, 0 };
+    Color tileBackground = { 35, 39, 47 };
     Color white = { 245, 247, 250 };
     Color muted = { 165, 175, 190 };
     Color accent = { 38, 90, 140 };
@@ -2911,13 +2917,11 @@ int main(void)
 
     FT_Face titleFont;
     FT_Face menuFont;
-    FT_Face categoryFont;
     FT_Face smallFont;
     FT_Face legendFont;
     const char *fontPath = "/app0/assets/fonts/Gontserrat-Regular.ttf";
     if (!scene->InitFont(&titleFont, fontPath, 50) ||
         !scene->InitFont(&menuFont, fontPath, 32) ||
-        !scene->InitFont(&categoryFont, fontPath, 32) ||
         !scene->InitFont(&smallFont, fontPath, 20) ||
         !scene->InitFont(&legendFont, fontPath, 24))
     {
@@ -2934,30 +2938,10 @@ int main(void)
 
     int cursor = 0;
     // D-pad repeat timing
-    int upHoldFrames = 0;
-    int downHoldFrames = 0;
-    const int NAV_REPEAT_DELAY_FRAMES = 3;
-    const int NAV_REPEAT_INTERVAL_FRAMES = 1;
-    char status[256] = "Select your categories and install AdlessTube.";
+    char status[256] = "";
     bool statusIsError = false;
-    int preferencesStatusFramesRemaining = 0;
     bool closeConfirmPending = false;
     bool exitRequested = false;
-    char loadError[160];
-    if (!loadConfig(loadError, sizeof(loadError)))
-    {
-        snprintf(status, sizeof(status), "Could not load saved categories: %.150s", loadError);
-        statusIsError = true;
-    }
-    else
-    {
-        int initiallySelected = 0;
-        for (int i = 0; i < CATEGORY_COUNT; ++i)
-            if (selected[i]) ++initiallySelected;
-        if (initiallySelected > 0)
-            snprintf(status, sizeof(status), "Loaded %d saved categories. Configure AdlessTube to your liking.", initiallySelected);
-    }
-
     // Check stable GitHub releases once at startup. Network failures never block the app.
     std::string latestAppVersion;
     std::string latestAppPkgUrl;
@@ -2992,66 +2976,18 @@ int main(void)
         }
     }
 
-    // Put the three main settings in one row above the categories.
-    auto moveCursorUp = [&]()
+    // Main GUI.
+    auto moveCursorLeft = [&]()
     {
-        if (cursor <= 2)
-        {
-            cursor = MENU_ITEM_COUNT - 1;
-        }
-        else
-        {
-            const int row = (cursor - 3) % 6;
-            if (row == 0)
-                cursor = (cursor >= 9) ? 2 : 1;
-            else
-                --cursor;
-        }
+        cursor = (cursor + 2) % 3;
     };
-    auto moveCursorDown = [&]()
+    auto moveCursorRight = [&]()
     {
-        if (cursor <= 2)
-        {
-            cursor = (cursor == 2) ? 9 : 3;
-        }
-        else
-        {
-            const int row = (cursor - 3) % 6;
-            if (row == 5)
-                cursor = (cursor >= 9) ? 2 : 1;
-            else
-                ++cursor;
-        }
-    };
-
-    // Save each setting or category change immediately.
-    auto saveAfterChange = [&]()
-    {
-        int savedCount = 0;
-        char saveError[160];
-        if (saveConfig(saveError, sizeof(saveError), &savedCount))
-        {
-            snprintf(status, sizeof(status), "Preferences updated successfully.");
-            statusIsError = false;
-            preferencesStatusFramesRemaining = 20; // About two seconds at the current frame rate.
-        }
-        else
-        {
-            snprintf(status, sizeof(status), "Save failed: %.210s", saveError);
-            statusIsError = true;
-        }
+        cursor = (cursor + 1) % 3;
     };
 
     for (;;)
     {
-        if (preferencesStatusFramesRemaining > 0)
-        {
-            --preferencesStatusFramesRemaining;
-            if (preferencesStatusFramesRemaining == 0 &&
-                strcmp(status, "Preferences updated successfully.") == 0)
-                status[0] = '\0';
-        }
-
         controller.Poll();
 
 		// Press Circle twice to exit. Any other button cancels.
@@ -3068,7 +3004,6 @@ int main(void)
                 // native system notification.
                 status[0] = '\0';
                 statusIsError = false;
-                preferencesStatusFramesRemaining = 0;
                 sendSystemNotification("Press again to exit");
             }
         }
@@ -3078,7 +3013,6 @@ int main(void)
                   controller.Pressed(ORBIS_PAD_BUTTON_LEFT) ||
                   controller.Pressed(ORBIS_PAD_BUTTON_RIGHT) ||
                   controller.Pressed(ORBIS_PAD_BUTTON_CROSS) ||
-                  controller.Pressed(ORBIS_PAD_BUTTON_OPTIONS) ||
                   controller.Pressed(ORBIS_PAD_BUTTON_TRIANGLE) ||
                   controller.Pressed(ORBIS_PAD_BUTTON_SQUARE)))
         {
@@ -3087,76 +3021,14 @@ int main(void)
 
         if (!exitRequested)
         {
-        if (controller.Pressed(ORBIS_PAD_BUTTON_UP))
-        {
-            moveCursorUp();
-            upHoldFrames = 0;
-        }
-        else if (controller.Held(ORBIS_PAD_BUTTON_UP))
-        {
-            ++upHoldFrames;
-            if (upHoldFrames >= NAV_REPEAT_DELAY_FRAMES &&
-                (upHoldFrames - NAV_REPEAT_DELAY_FRAMES) % NAV_REPEAT_INTERVAL_FRAMES == 0)
-                moveCursorUp();
-        }
-        else
-        {
-            upHoldFrames = 0;
-        }
-
-        if (controller.Pressed(ORBIS_PAD_BUTTON_DOWN))
-        {
-            moveCursorDown();
-            downHoldFrames = 0;
-        }
-        else if (controller.Held(ORBIS_PAD_BUTTON_DOWN))
-        {
-            ++downHoldFrames;
-            if (downHoldFrames >= NAV_REPEAT_DELAY_FRAMES &&
-                (downHoldFrames - NAV_REPEAT_DELAY_FRAMES) % NAV_REPEAT_INTERVAL_FRAMES == 0)
-                moveCursorDown();
-        }
-        else
-        {
-            downHoldFrames = 0;
-        }
-
-        // Move across the top-row settings, or between category
-        // columns on the same row.
+        // Move between the three selectable tiles.
         if (controller.Pressed(ORBIS_PAD_BUTTON_LEFT))
-        {
-            if (cursor == 1)
-                cursor = 0;
-            else if (cursor == 2)
-                cursor = 1;
-            else if (cursor >= 9 && cursor <= 14)
-                cursor -= 6;
-        }
+            moveCursorLeft();
         else if (controller.Pressed(ORBIS_PAD_BUTTON_RIGHT))
-        {
-            if (cursor == 0)
-                cursor = 1;
-            else if (cursor == 1)
-                cursor = 2;
-            else if (cursor >= 3 && cursor <= 8)
-                cursor += 6;
-        }
+            moveCursorRight();
 
-        if (controller.Pressed(ORBIS_PAD_BUTTON_CROSS))
-        {
-            if (cursor == 0)
-                skipMode = (skipMode + 1) % 3;
-            else if (cursor == 1)
-                adBlockEnabled = !adBlockEnabled;
-            else if (cursor == 2)
-                sponsorBlockEnabled = !sponsorBlockEnabled;
-            else
-                selected[cursor - 3] = !selected[cursor - 3];
-
-            saveAfterChange();
-        }
-
-        if (controller.Pressed(ORBIS_PAD_BUTTON_OPTIONS))
+        // The third tile uninstalls all AdlessTube-managed PRX files and entries.
+        if (controller.Pressed(ORBIS_PAD_BUTTON_CROSS) && cursor == 2)
         {
             char errorText[160];
             int uninstallChoice = askUninstallConfirmation(errorText, sizeof(errorText));
@@ -3166,11 +3038,6 @@ int main(void)
                 {
                     snprintf(status, sizeof(status), "AdlessTube uninstalled.");
                     statusIsError = false;
-                    for (int i = 0; i < CATEGORY_COUNT; ++i)
-                        selected[i] = false;
-                    skipMode = 0;
-                    adBlockEnabled = true;
-                    sponsorBlockEnabled = true;
                 }
                 else
                 {
@@ -3190,44 +3057,27 @@ int main(void)
             }
         }
 
-        if (controller.Pressed(ORBIS_PAD_BUTTON_TRIANGLE))
+        // GoldHEN and nexHEN tiles install.
+        if (controller.Pressed(ORBIS_PAD_BUTTON_CROSS) && (cursor == 0 || cursor == 1))
         {
-            bool allSelected = true;
-            for (int i = 0; i < CATEGORY_COUNT; ++i)
-            {
-                if (!selected[i])
-                {
-                    allSelected = false;
-                    break;
-                }
-            }
-
-            const bool selectAll = !allSelected;
-            for (int i = 0; i < CATEGORY_COUNT; ++i)
-                selected[i] = selectAll;
-
-            saveAfterChange();
-        }
-
-        if (controller.Pressed(ORBIS_PAD_BUTTON_SQUARE))
-        {
-            int count = 0;
             char errorText[160];
-            if (saveConfig(errorText, sizeof(errorText), &count))
+            if (saveConfig(errorText, sizeof(errorText)))
             {
-                int installChoice = askInstallPrx(errorText, sizeof(errorText));
+                const bool useNx = (cursor == 1);
+                const char *targetPrxPath = useNx ? "/data/nexHEN/plugins/ps4_yt_adsponsorblock.prx" : "/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx";
+                int installChoice = askInstallPrx(targetPrxPath, errorText, sizeof(errorText));
                 if (installChoice == 1)
                 {
                     bool iniEntryAdded = false;
                     bool usedBundledFallback = false;
                     bool usedCachedFallback = false;
                     struct stat existingPrxBeforeInstall;
-                    bool wasUpdate = stat("/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx",
+                    bool wasUpdate = stat(targetPrxPath,
                                           &existingPrxBeforeInstall) == 0 &&
                                      S_ISREG(existingPrxBeforeInstall.st_mode);
-                    if (installPrx(errorText, sizeof(errorText), &iniEntryAdded, &usedBundledFallback, &usedCachedFallback))
+                    if (installPrx(useNx, errorText, sizeof(errorText), &iniEntryAdded, &usedBundledFallback, &usedCachedFallback))
                     {
-                        snprintf(status, sizeof(status), iniEntryAdded ? "AdlessTube installed, YouTube entry added" : "AdlessTube installed");
+                        snprintf(status, sizeof(status), iniEntryAdded ? "AdlessTube installed, plugin entry added" : "AdlessTube installed");
                         statusIsError = false;
                         // Close the app after OK.
                         int successChoice = showSuccessDialog(wasUpdate, usedBundledFallback, usedCachedFallback, errorText, sizeof(errorText));
@@ -3266,97 +3116,78 @@ int main(void)
 
         scene->FrameBufferFill(black);
         drawText(scene, "AdlessTube - AdBlock & SponsorBlock for YouTube", titleFont, 150, 100, black, white);
-        drawText(scene, "All these settings can now be configured directly in YouTube", menuFont, 150, 165, black, muted);
+        drawText(scene, "Works with GoldHEN & nexHEN. Use whichever environment you prefer", menuFont, 150, 165, black, muted);
 
-		// Top right corner: app version and the uninstall option.
+        // Top right corner: app version.
         char versionText[64];
         snprintf(versionText, sizeof(versionText), "Version: %s", APP_RELEASE_VERSION);
         drawTextRightAligned(scene, versionText, smallFont, 1900, 30, black, muted);
-        drawText(scene, "OPTIONS: Uninstall All", smallFont, 1682, 60, black, muted);
 
-        // All three main settings share one horizontal row.
-        const int settingsRowY = 285;
-        if (cursor == 0)
-            scene->DrawRectangle(135, settingsRowY - 34, 645, 43, accent);
-        if (cursor == 1)
-            scene->DrawRectangle(805, settingsRowY - 34, 500, 43, accent);
-        if (cursor == 2)
-            scene->DrawRectangle(1375, settingsRowY - 34, 450, 43, accent);
+        // Three evenly spaced selectable tiles.
+        const int tileWidth = 390;
+        const int tileHeight = 390;
+        const int tileGap = 200;
+        const int tileY = 340;
+        const int firstTileX = (FRAME_WIDTH - (tileWidth * 3 + tileGap * 2)) / 2;
+        const char *tileTitles[3] = { "GoldHEN", "NX", "AdlessTube" };
+        const char *tileActions[3] = { "Install", "Install", "Uninstall" };
 
-        char skipModeText[128];
-        char adBlockText[96];
-        char sponsorBlockText[96];
-        snprintf(skipModeText, sizeof(skipModeText), "Skip Mode: %s",
-                 skipMode == 1 ? "Auto Skip" :
-                 (skipMode == 2 ? "Auto without notifications" : "Ask for Confirmation"));
-        snprintf(adBlockText, sizeof(adBlockText), "AdBlock: %s",
-                 adBlockEnabled ? "ON" : "OFF");
-        snprintf(sponsorBlockText, sizeof(sponsorBlockText), "SponsorBlock: %s",
-                 sponsorBlockEnabled ? "ON" : "OFF");
-
-        drawText(scene, skipModeText, menuFont, 160, settingsRowY, black,
-                 cursor == 0 ? white : muted);
-        drawText(scene, adBlockText, menuFont, 830, settingsRowY, black,
-                 cursor == 1 ? white : muted);
-        drawText(scene, sponsorBlockText, menuFont, 1400, settingsRowY, black,
-                 cursor == 2 ? white : muted);
-
-        int selectedCount = 0;
-        for (int i = 0; i < CATEGORY_COUNT; ++i)
-            if (selected[i]) ++selectedCount;
-        char countText[32];
-        snprintf(countText, sizeof(countText), "%d / %d", selectedCount, CATEGORY_COUNT);
-        // Keep the label fixed and right-align the changing count.
-        drawText(scene, "Selected:", menuFont, 1645, 165, black, green);
-        drawTextRightAligned(scene, countText, menuFont, 1900, 165, black, green);
-
-        // Show categories in two columns, six per column.
-        // Navigation stays linear: down the first column, then the second.
-        for (int i = 0; i < CATEGORY_COUNT; ++i)
+        for (int i = 0; i < 3; ++i)
         {
-            const int column = i / 6;
-            const int rowIndex = i % 6;
-            const int x = column == 0 ? 160 : 960;
-            const int highlightX = column == 0 ? 135 : 935;
-            const int highlightWidth = column == 0 ? 760 : 850;
-            const int y = 400 + rowIndex * 64;
+            const int x = firstTileX + i * (tileWidth + tileGap);
 
-            if (i + 3 == cursor)
-                scene->DrawRectangle(highlightX, y - 32, highlightWidth, 42, accent);
+            // Dark tile background.
+            scene->DrawRectangle(x, tileY, tileWidth, tileHeight, tileBackground);
 
-            char row[192];
-            snprintf(row, sizeof(row), "%s (%s): %s",
-                     categories[i].label, categories[i].id,
-                     selected[i] ? "ON" : "OFF");
-            drawText(scene, row, categoryFont, x, y, black,
-                     i + 3 == cursor ? white : muted);
+            // Blue outline indicates the current selection.
+            if (cursor == i)
+            {
+                scene->DrawRectangle(x - 4, tileY - 4, tileWidth + 8, 4, accent);
+                scene->DrawRectangle(x - 4, tileY + tileHeight, tileWidth + 8, 4, accent);
+                scene->DrawRectangle(x - 4, tileY, 4, tileHeight, accent);
+                scene->DrawRectangle(x + tileWidth, tileY, 4, tileHeight, accent);
+            }
+
+            // All three tiles use logo.
+            const int logoX = x + (tileWidth - 280) / 2;
+            if (i == 0)
+                drawGoldhenLogo(scene, logoX, tileY + 35);
+            else if (i == 1)
+                drawNexhenLogo(scene, logoX, tileY + 35);
+            else
+                drawAdlesstubeLogo(scene, logoX, tileY + 35);
+
+            const int actionWidth = getTextWidth(tileActions[i], menuFont);
+            drawText(scene, tileActions[i], menuFont,
+                     x + (tileWidth - actionWidth) / 2, tileY + 350,
+                     tileBackground, white);
         }
 
         // Controller legend.
-        const char *legendLabels[] = { "Select", "Select all / Clear all", "Close App", "Install" };
-        const char *legendIcons[] = { "cross", "triangle", "circle", "square" };
+        const char *crossLabel = "Select";
+        const char *circleLabel = "Close App";
         const int legendTextGap = 8;
         const int legendIconWidth = 28;
-        int legendGroupWidths[4];
-        int totalLegendWidth = 0;
 
+        // CROSS X-coordinates.
+        const char *oldLegendLabels[] = { "Select", "Select all / Clear all", "Close App", "Install" };
+        int oldTotalLegendWidth = 0;
         for (int i = 0; i < 4; ++i)
-        {
-            legendGroupWidths[i] = legendIconWidth + legendTextGap + getTextWidth(legendLabels[i], legendFont);
-            totalLegendWidth += legendGroupWidths[i];
-        }
+            oldTotalLegendWidth += legendIconWidth + legendTextGap +
+                                   getTextWidth(oldLegendLabels[i], legendFont);
+        const int oldLegendGap = (FRAME_WIDTH - oldTotalLegendWidth) / 4;
+        const int crossX = oldLegendGap / 2;
 
-        // Keep the gaps equal; outer margins are half the gap.
-        const int legendGap = (FRAME_WIDTH - totalLegendWidth) / 4;
-        const int legendOuterMargin = legendGap / 2;
-        int legendX = legendOuterMargin;
-        for (int i = 0; i < 4; ++i)
-        {
-            drawControllerIcon(scene, legendIcons[i], legendX, 1038);
-            drawText(scene, legendLabels[i], legendFont, legendX + legendIconWidth + legendTextGap,
-                     1060, black, muted);
-            legendX += legendGroupWidths[i] + legendGap;
-        }
+        const int crossGroupWidth = legendIconWidth + legendTextGap + getTextWidth(crossLabel, legendFont);
+        const int circleX = crossX + crossGroupWidth + 70;
+
+        drawControllerIcon(scene, "cross", crossX, 1038);
+        drawText(scene, crossLabel, legendFont, crossX + legendIconWidth + legendTextGap,
+                 1060, black, muted);
+
+        drawControllerIcon(scene, "circle", circleX, 1038);
+        drawText(scene, circleLabel, legendFont, circleX + legendIconWidth + legendTextGap,
+                 1060, black, muted);
 
         if (status[0] != '\0')
             drawText(scene, status, menuFont, 150, 955, black, statusIsError ? red : green);

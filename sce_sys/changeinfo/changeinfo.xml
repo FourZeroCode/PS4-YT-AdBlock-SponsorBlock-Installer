@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- WARNING: These notes are visible to the end user! -->
 <changeinfo>
+  <changes app_ver="01.03">
+    <![CDATA[
+      Added nexHEN support
+      Redesigned the UI.
+      Removed ability to manage AdlessTube settings here
+      All settings are now managed in YouTube
+    ]]>
+  </changes>
   <changes app_ver="01.02">
     <![CDATA[
       Renamed the application and introduced a new logo.
