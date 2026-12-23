@@ -38,7 +38,7 @@ static char downloadFailureReason[128] = "not attempted";
 #define CONFIG_DIRECTORY "/data/youtube"
 #define CONFIG_PATH "/data/youtube/config.json"
 
-#define LATEST_APP_RELEASE_API_URL "#https://api.github.com/repos/FourZeroCode/PS4-YT-AdBlock-SponsorBlock-Installer/releases/latest"
+#define LATEST_APP_RELEASE_API_URL "https://api.github.com/repos/FourZeroCode/PS4-YT-AdBlock-SponsorBlock-Installer/releases/latest"
 #define APP_UPDATE_TEMP_PATH "/data/pkg/AdlessTube-update.pkg.download"
 #define APP_UPDATE_PKG_PATH "/data/pkg/AdlessTube-update.pkg"
 
@@ -2979,11 +2979,11 @@ int main(void)
     // Main GUI.
     auto moveCursorLeft = [&]()
     {
-        cursor = (cursor + 2) % 3;
+        cursor = (cursor == 0) ? 2 : 0;
     };
     auto moveCursorRight = [&]()
     {
-        cursor = (cursor + 1) % 3;
+        cursor = (cursor == 0) ? 2 : 0;
     };
 
     for (;;)
@@ -3057,14 +3057,14 @@ int main(void)
             }
         }
 
-        // GoldHEN and nexHEN tiles install.
-        if (controller.Pressed(ORBIS_PAD_BUTTON_CROSS) && (cursor == 0 || cursor == 1))
+        // GoldHEN tile installs.
+        if (controller.Pressed(ORBIS_PAD_BUTTON_CROSS) && cursor == 0)
         {
             char errorText[160];
             if (saveConfig(errorText, sizeof(errorText)))
             {
-                const bool useNx = (cursor == 1);
-                const char *targetPrxPath = useNx ? "/data/nexHEN/plugins/ps4_yt_adsponsorblock.prx" : "/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx";
+                const bool useNx = false;
+                const char *targetPrxPath = "/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx";
                 int installChoice = askInstallPrx(targetPrxPath, errorText, sizeof(errorText));
                 if (installChoice == 1)
                 {
@@ -3130,7 +3130,7 @@ int main(void)
         const int tileY = 340;
         const int firstTileX = (FRAME_WIDTH - (tileWidth * 3 + tileGap * 2)) / 2;
         const char *tileTitles[3] = { "GoldHEN", "NX", "AdlessTube" };
-        const char *tileActions[3] = { "Install", "Install", "Uninstall" };
+        const char *tileActions[3] = { "Install", "Coming Soon", "Uninstall" };
 
         for (int i = 0; i < 3; ++i)
         {
