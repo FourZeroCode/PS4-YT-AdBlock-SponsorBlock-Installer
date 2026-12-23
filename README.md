@@ -1,22 +1,26 @@
 # AdlessTube - AdBlock & SponsorBlock Installer
 
-A PS4 homebrew app for managing the AdlessTube YouTube plugin, including installation, updates, and SponsorBlock settings.
+A PS4 homebrew app for installing AdlessTube YouTube plugin, including installation, updates, and SponsorBlock settings.
 
 Our PS4 Youtube ad block plugin is compatible with: YouTube v02.32 from pkg-zone.com (CUSA01015)
 
-For more information about AdlessTube - AdBlock & SponsorBlock for Youtube, visit our [GitHub page](https://github.com/FourZeroCode/ps4_yt_adsponsorblock).
+## AdlessTube main features
 
-## Features
-Block ads and sponsor segments on YouTube
+- Automatic ad skipping
+- SponsorBlock integration - skip sponsored segments, intros, outros, and more
+- Independently enable or disable AdBlock and SponsorBlock
+- Three SponsorBlock skip modes: automatic, silent automatic, or confirmation
+- Adjust YouTube volume using the right stick
+- And more...
 
-- Enable/Disable AdBlock
-- Enable/Disable SponsorBlock
-- Configure all 12 SponsorBlock categories.
-- Choose **Auto Skip**, **Silent Auto Skip** or **Ask for Confirmation** for segments.
+For a complete list of features, visit the AdlessTube – AdBlock & SponsorBlock for YouTube [GitHub page](https://github.com/FourZeroCode/ps4_yt_adsponsorblock).
+
+## Installer Features
+
 - Save settings to `/data/youtube/config.json`.
 - Downloads the latest AdlessTube from [GitHub Releases](https://github.com/FourZeroCode/ps4_yt_adsponsorblock/releases).
-- Install/update the PRX and manage its GoldHEN `plugins.ini` entry.
-- Uninstall the managed plugin and SponsorBlock configuration.
+- Install/update the PRX and manage its GoldHEN & nexHEN `plugins.ini` entry.
+- Remove the managed plugin along with its SponsorBlock configuration.
 
 ![AdlessTube](.github/images/adlesstube_ui.jpg)
 
