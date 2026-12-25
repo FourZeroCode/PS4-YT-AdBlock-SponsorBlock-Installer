@@ -41,6 +41,9 @@ static char downloadFailureReason[128] = "not attempted";
 #define LATEST_APP_RELEASE_API_URL "https://api.github.com/repos/FourZeroCode/PS4-YT-AdBlock-SponsorBlock-Installer/releases/latest"
 #define APP_UPDATE_TEMP_PATH "/data/pkg/AdlessTube-update.pkg.download"
 #define APP_UPDATE_PKG_PATH "/data/pkg/AdlessTube-update.pkg"
+#define NEXHEN_PKG_DIRECTORY "/data/pkgs"
+#define NEXHEN_UPDATE_PKG_PATH "/data/pkgs/AdlessTube-update.pkg"
+#define NEXHEN_UPDATE_PKG_TEMP_PATH "/data/pkgs/AdlessTube-update.pkg.tmp"
 
 std::stringstream debugLogStream;
 int frameID = 0;
@@ -253,6 +256,98 @@ static bool writeAll(int fd, const char *data, size_t length)
             return false;
         written += (size_t)result;
     }
+    return true;
+}
+
+
+// Copy a completed update PKG atomically into nexHEN's package queue.
+static bool copyUpdatePkgToNexHEN(char *errorText, size_t errorTextSize)
+{
+    if (mkdir("/data/nexHEN", 0777) != 0 && errno != EEXIST)
+    {
+        snprintf(errorText, errorTextSize,
+                 "could not create /data/nexHEN (errno %d)", errno);
+        return false;
+    }
+    if (mkdir(NEXHEN_PKG_DIRECTORY, 0777) != 0 && errno != EEXIST)
+    {
+        snprintf(errorText, errorTextSize,
+                 "could not create nexHEN pkgs directory (errno %d)", errno);
+        return false;
+    }
+
+    int inputFd = open(APP_UPDATE_PKG_PATH, O_RDONLY);
+    if (inputFd < 0)
+    {
+        snprintf(errorText, errorTextSize,
+                 "could not open downloaded PKG for nexHEN copy (errno %d)", errno);
+        return false;
+    }
+
+    int outputFd = open(NEXHEN_UPDATE_PKG_TEMP_PATH,
+                        O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (outputFd < 0)
+    {
+        int savedErrno = errno;
+        close(inputFd);
+        snprintf(errorText, errorTextSize,
+                 "could not create nexHEN PKG copy (errno %d)", savedErrno);
+        return false;
+    }
+
+    bool ok = true;
+    char buffer[16384];
+    for (;;)
+    {
+        ssize_t bytesRead = read(inputFd, buffer, sizeof(buffer));
+        if (bytesRead == 0)
+            break;
+        if (bytesRead < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            ok = false;
+            break;
+        }
+        if (!writeAll(outputFd, buffer, (size_t)bytesRead))
+        {
+            ok = false;
+            break;
+        }
+    }
+
+    int savedErrno = errno;
+    if (ok && fsync(outputFd) != 0)
+    {
+        ok = false;
+        savedErrno = errno;
+    }
+    if (close(inputFd) != 0 && ok)
+    {
+        ok = false;
+        savedErrno = errno;
+    }
+    if (close(outputFd) != 0 && ok)
+    {
+        ok = false;
+        savedErrno = errno;
+    }
+
+    if (ok && rename(NEXHEN_UPDATE_PKG_TEMP_PATH, NEXHEN_UPDATE_PKG_PATH) != 0)
+    {
+        ok = false;
+        savedErrno = errno;
+    }
+
+    if (!ok)
+    {
+        unlink(NEXHEN_UPDATE_PKG_TEMP_PATH);
+        snprintf(errorText, errorTextSize,
+                 "could not copy update PKG to nexHEN (errno %d)", savedErrno);
+        return false;
+    }
+
+    errorText[0] = '\0';
     return true;
 }
 
@@ -2070,6 +2165,81 @@ static bool findNewestCachedPrx(char *path, size_t pathSize, std::string *foundV
     return true;
 }
 
+// Keep only the selected usable versioned PRX in the cache. The selected
+// path is preserved exactly (including the legacy "versionX.Y.Z.prx" name
+// when a rename to the release-tag name was not possible). Other files are
+// removed only when their names contain a valid release version.
+static bool pruneCachedPrxFiles(const char *keepPath)
+{
+    if (keepPath == NULL ||
+        strncmp(keepPath, PRX_CACHE_DIRECTORY "/", sizeof(PRX_CACHE_DIRECTORY)) != 0)
+        return true;
+
+    DIR *directory = opendir(PRX_CACHE_DIRECTORY);
+    if (directory == NULL)
+        return false;
+
+    bool ok = true;
+    int firstError = 0;
+    for (;;)
+    {
+        errno = 0;
+        struct dirent *entry = readdir(directory);
+        if (entry == NULL)
+        {
+            if (errno != 0 && ok)
+            {
+                ok = false;
+                firstError = errno;
+            }
+            break;
+        }
+
+        const char *name = entry->d_name;
+        size_t length = strlen(name);
+        if (length <= 4 || strcmp(name + length - 4, ".prx") != 0)
+            continue;
+
+        std::string version;
+        if (strncmp(name, "version", 7) == 0 && length > 11)
+            version.assign(name + 7, length - 11);
+        else
+            version.assign(name, length - 4);
+
+        unsigned int parts[3];
+        if (!parseReleaseVersion(version, parts))
+            continue;
+
+        char candidate[512];
+        int written = snprintf(candidate, sizeof(candidate),
+                               PRX_CACHE_DIRECTORY "/%s", name);
+        if (written <= 0 || (size_t)written >= sizeof(candidate))
+        {
+            if (ok) { ok = false; firstError = ENAMETOOLONG; }
+            continue;
+        }
+
+        if (strcmp(candidate, keepPath) == 0)
+            continue;
+
+        if (unlink(candidate) != 0 && errno != ENOENT && ok)
+        {
+            ok = false;
+            firstError = errno;
+        }
+    }
+
+    if (closedir(directory) != 0 && ok)
+    {
+        ok = false;
+        firstError = errno;
+    }
+
+    if (!ok)
+        errno = firstError;
+    return ok;
+}
+
 static bool getLatestPrxReleaseTag(std::string &releaseTag)
 {
     // The leading # intentionally disables network checks in GUI builds.
@@ -2372,6 +2542,8 @@ static bool downloadAppUpdatePkg(const char *url, char *errorText, size_t errorT
         snprintf(errorText, errorTextSize, "could not finalize PKG download (errno %d)", errno);
         goto cleanup;
     }
+    if (!copyUpdatePkgToNexHEN(errorText, errorTextSize))
+        goto cleanup;
     ok = true;
     updateAppUpdateProgress("Update downloaded successfully!", 100);
     errorText[0] = '\0';
@@ -2401,8 +2573,10 @@ static bool checkForAppUpdate(std::string &latestVersion, std::string &pkgUrl)
     if (!isVersionNewer(latestVersion))
     {
         // The installed app is already up to date.
-        // remove update PKG so it does not remain in /data/pkg/.
+        // Remove stale update packages from both package-manager locations.
         unlink(APP_UPDATE_PKG_PATH);
+        unlink(NEXHEN_UPDATE_PKG_PATH);
+        unlink(NEXHEN_UPDATE_PKG_TEMP_PATH);
         return false;
     }
     return extractPkgAsset(response, pkgUrl);
@@ -2488,7 +2662,7 @@ static int showAppUpdateDownloadedDialog(char *errorText, size_t errorTextSize)
     param.baseParam.magic = (uint32_t)(ORBIS_COMMON_DIALOG_MAGIC_NUMBER + (uint64_t)&param.baseParam);
     param.size = sizeof(OrbisMsgDialogParam);
     param.mode = ORBIS_MSG_DIALOG_MODE_USER_MSG;
-    userMsgParam.msg = "Update downloaded successfully!\n\nTo install the update:\n1. Open GoldHEN > Debug Settings.\n2. Under Package Installer, disable Enable Background Installation.\n3. Open Package Installer and install AdlessTube-update.pkg.\n4. Confirm the update/reinstall if prompted.\n\nAfter installation, you can enable Background Installation again.";
+    userMsgParam.msg = "Update downloaded successfully!\n\nTo install the update with GoldHEN:\n1. Open GoldHEN > Debug Settings.\n2. Under Package Installer, disable Enable Background Installation.\n3. Open Package Installer and install AdlessTube-update.pkg.\n4. After installation, you can enable Background Installation again.\n\nTo install the update with nexHEN:\n1. Delete the existing AdlessTube FPKG.\n2. Open nexHEN > Package Installer.\n3. Open Package Installer and install AdlessTube-update.pkg.";
     userMsgParam.buttonType = ORBIS_MSG_DIALOG_BUTTON_TYPE_OK;
     param.userMsgParam = &userMsgParam;
     rc = sceMsgDialogOpen(&param);
@@ -2872,6 +3046,19 @@ static bool installPrx(bool useNx, char *errorText, size_t errorTextSize, bool *
     if (!ensurePluginsIniEntry(iniPath.c_str(), iniPluginEntry.c_str(), errorText, errorTextSize, iniEntryAdded))
         return false;
 
+    // Prune only after the installed PRX and plugin registration succeeded.
+    // Keep the cache source intact until its copy has completed.
+    if (strcmp(sourcePath, bundledSourcePath) != 0 &&
+        strncmp(sourcePath, PRX_CACHE_DIRECTORY "/", sizeof(PRX_CACHE_DIRECTORY)) == 0)
+    {
+        if (!pruneCachedPrxFiles(sourcePath))
+        {
+            snprintf(errorText, errorTextSize,
+                     "PRX installed, but old cache cleanup failed (errno %d)", errno);
+            return false;
+        }
+    }
+
     errorText[0] = '\0';
     return true;
 }
@@ -2979,11 +3166,11 @@ int main(void)
     // Main GUI.
     auto moveCursorLeft = [&]()
     {
-        cursor = (cursor == 0) ? 2 : 0;
+        cursor = (cursor + 2) % 3;
     };
     auto moveCursorRight = [&]()
     {
-        cursor = (cursor == 0) ? 2 : 0;
+        cursor = (cursor + 1) % 3;
     };
 
     for (;;)
@@ -3057,14 +3244,14 @@ int main(void)
             }
         }
 
-        // GoldHEN tile installs.
-        if (controller.Pressed(ORBIS_PAD_BUTTON_CROSS) && cursor == 0)
+        // GoldHEN and nexHEN tiles install.
+        if (controller.Pressed(ORBIS_PAD_BUTTON_CROSS) && (cursor == 0 || cursor == 1))
         {
             char errorText[160];
             if (saveConfig(errorText, sizeof(errorText)))
             {
-                const bool useNx = false;
-                const char *targetPrxPath = "/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx";
+                const bool useNx = (cursor == 1);
+                const char *targetPrxPath = useNx ? "/data/nexHEN/plugins/ps4_yt_adsponsorblock.prx" : "/data/GoldHEN/plugins/ps4_yt_adsponsorblock.prx";
                 int installChoice = askInstallPrx(targetPrxPath, errorText, sizeof(errorText));
                 if (installChoice == 1)
                 {
@@ -3130,7 +3317,7 @@ int main(void)
         const int tileY = 340;
         const int firstTileX = (FRAME_WIDTH - (tileWidth * 3 + tileGap * 2)) / 2;
         const char *tileTitles[3] = { "GoldHEN", "NX", "AdlessTube" };
-        const char *tileActions[3] = { "Install", "Coming Soon", "Uninstall" };
+        const char *tileActions[3] = { "Install", "Install", "Uninstall" };
 
         for (int i = 0; i < 3; ++i)
         {
